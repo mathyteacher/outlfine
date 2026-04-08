@@ -1,0 +1,684 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+
+const GROUPS = [
+  { id: 1, name: "المجموعة ١", flower: "🌹", bg: "from-pink-400 to-rose-600", border: "border-rose-700", glow: "#fb7185" },
+  { id: 2, name: "المجموعة ٢", flower: "🌸", bg: "from-orange-300 to-orange-500", border: "border-orange-700", glow: "#fb923c" },
+  { id: 3, name: "المجموعة ٣", flower: "🌷", bg: "from-purple-400 to-violet-600", border: "border-violet-800", glow: "#a78bfa" },
+  { id: 4, name: "المجموعة ٤", flower: "🌼", bg: "from-sky-300 to-blue-500", border: "border-blue-700", glow: "#60a5fa" },
+  { id: 5, name: "المجموعة ٥", flower: "🌻", bg: "from-yellow-300 to-amber-500", border: "border-amber-700", glow: "#fbbf24" },
+  { id: 6, name: "المجموعة ٦", flower: "🌺", bg: "from-red-400 to-red-600", border: "border-red-800", glow: "#f87171" },
+];
+
+const MEDALS = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣"];
+
+// ── Audio ──────────────────────────────────────────────────────────────
+let audioCtx = null;
+function getCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+function playTone(freqs, type = "sine", vol = 0.3, gap = 0.13) {
+  try {
+    const ctx = getCtx();
+    freqs.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = f; o.type = type;
+      const t = ctx.currentTime + i * gap;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      o.start(t); o.stop(t + 0.35);
+    });
+  } catch {}
+}
+const sfx = {
+  correct: () => playTone([523, 659, 784, 1047]),
+  wrong:   () => playTone([300, 150], "sawtooth", 0.25, 0.15),
+  reset:   () => playTone([784, 659, 523], "sine", 0.2, 0.1),
+  fanfare: () => playTone([523, 659, 784, 1047, 1319], "sine", 0.35, 0.1),
+};
+
+// ── Confetti ───────────────────────────────────────────────────────────
+function Confetti({ trigger }) {
+  const [pieces, setPieces] = useState([]);
+  useEffect(() => {
+    if (!trigger) return;
+    const emojis = ["🌸","🌹","🌻","🌷","🌼","⭐","✨","💫"];
+    const colors = ["#FF6B9D","#FFD700","#7bc043","#60a5fa","#a78bfa","#fb923c"];
+    const arr = Array.from({ length: 60 }, (_, i) => ({
+      id: Date.now() + i,
+      left: Math.random() * 100,
+      dur: 2 + Math.random() * 2,
+      delay: Math.random() * 0.8,
+      isEmoji: Math.random() > 0.5,
+      emoji: emojis[Math.floor(Math.random() * emojis.length)],
+      color: colors[Math.floor(Math.random() * colors.length)],
+      size: 8 + Math.random() * 10,
+    }));
+    setPieces(arr);
+    setTimeout(() => setPieces([]), 5000);
+  }, [trigger]);
+  return (
+    <div style={{ position:"fixed", inset:0, pointerEvents:"none", zIndex:999, overflow:"hidden" }}>
+      {pieces.map(p => (
+        <div key={p.id} style={{
+          position:"absolute", top:"-30px", left:`${p.left}vw`,
+          animation:`confettiFall ${p.dur}s ${p.delay}s linear forwards`,
+          background: p.isEmoji ? "transparent" : p.color,
+          width: p.isEmoji ? "auto" : `${p.size}px`,
+          height: p.isEmoji ? "auto" : `${p.size + 4}px`,
+          borderRadius:"2px", fontSize: p.isEmoji ? "1.4rem" : undefined,
+        }}>
+          {p.isEmoji ? p.emoji : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Floating pop ───────────────────────────────────────────────────────
+function FloatPop({ items, groups }) {
+  return (
+    <div style={{ position:"fixed", inset:0, pointerEvents:"none", zIndex:500 }}>
+      {items.map(it => {
+        const isWrong = it.type === "x";
+        return (
+          <div key={it.id} style={{
+            position:"absolute", left:`${it.x}px`, top:`${it.y}px`,
+            fontSize: isWrong ? "2rem" : "2rem",
+            fontWeight: 900,
+            animation: isWrong ? "floatDown 0.9s ease-in forwards" : "floatUp 1.1s ease-out forwards",
+          }}>
+            {isWrong
+              ? <span style={{ filter:"grayscale(1) opacity(0.6)" }}>{it.emoji}</span>
+              : it.emoji}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── AI Encouragement via Claude ────────────────────────────────────────
+async function fetchEncouragement(groupName, score) {
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "claude-sonnet-4-20250514",
+      max_tokens: 80,
+      messages: [{
+        role: "user",
+        content: `أنت مشجع أطفال مرح في مزرعة ورد. المجموعة "${groupName}" وصلت إلى ${score} نقطة. أعطِهم رسالة تشجيع قصيرة جداً (جملة واحدة فقط، بالعربية، بها إيموجي زهور). لا تكرر الاسم فقط قل الرسالة.`
+      }]
+    })
+  });
+  const data = await res.json();
+  return data.content?.[0]?.text || "أحسنتم! 🌸";
+}
+
+// ── Group Card ─────────────────────────────────────────────────────────
+function GroupCard({ group, score, onAdd, onWrong, onReset }) {
+  const [shake, setShake] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [loadingMsg, setLoadingMsg] = useState(false);
+  const cardRef = useRef();
+
+  const handleWrong = () => {
+    setShake(true);
+    setTimeout(() => setShake(false), 500);
+    onWrong(cardRef.current?.getBoundingClientRect());
+  };
+
+  const handleAdd = async () => {
+    const rect = cardRef.current?.getBoundingClientRect();
+    onAdd(rect);
+    // Every 5 points, fetch AI encouragement
+    if ((score + 1) % 5 === 0) {
+      setLoadingMsg(true);
+      try {
+        const text = await fetchEncouragement(group.name, score + 1);
+        setMsg(text);
+        setTimeout(() => setMsg(""), 5000);
+      } catch { setMsg("رائعون! 🌹"); setTimeout(() => setMsg(""), 4000); }
+      setLoadingMsg(false);
+    }
+  };
+
+  const flowers = Math.min(score, 15);
+  const extra = score > 15 ? score - 15 : 0;
+
+  return (
+    <div
+      ref={cardRef}
+      style={{
+        transform: shake ? "translateX(-6px)" : "translateX(0)",
+        transition: shake ? "transform 0.05s" : "transform 0.3s cubic-bezier(.34,1.56,.64,1)",
+        animation: shake ? "shake 0.4s" : undefined,
+      }}
+      className={`relative bg-gradient-to-b ${group.bg} ${group.border} border-4 rounded-3xl p-3 flex flex-col items-center gap-2 shadow-2xl`}
+      onAnimationEnd={() => setShake(false)}
+    >
+      {/* Glow ring on high score */}
+      {score >= 10 && (
+        <div style={{
+          position:"absolute", inset:"-6px", borderRadius:"1.5rem",
+          boxShadow:`0 0 20px 6px ${group.glow}88`,
+          pointerEvents:"none", animation:"glowPulse 2s ease-in-out infinite"
+        }} />
+      )}
+
+      <div className="text-white font-black text-lg drop-shadow-md">{group.flower} {group.name}</div>
+
+      {/* Flower display box */}
+      <div style={{
+        minHeight:"70px", background:"rgba(255,255,255,0.22)",
+        borderRadius:"14px", border:"2px dashed rgba(255,255,255,0.5)",
+        width:"100%", display:"flex", flexWrap:"wrap",
+        justifyContent:"center", alignItems:"center",
+        gap:"2px", padding:"6px", position:"relative"
+      }}>
+        {score === 0 && <span style={{ color:"rgba(255,255,255,0.6)", fontSize:"0.8rem" }}>لا توجد نقاط بعد</span>}
+        {Array.from({ length: flowers }).map((_, i) => (
+          <span key={i} style={{
+            fontSize:"1.3rem",
+            display:"inline-block",
+            animation:`flowerPop 0.35s ${i === flowers - 1 && score > 0 ? "0s" : "9999s"} cubic-bezier(.175,.885,.32,1.275)`,
+          }}>{group.flower}</span>
+        ))}
+        {extra > 0 && <span style={{ color:"white", fontSize:"0.78rem", width:"100%", textAlign:"center" }}>+{extra} المزيد</span>}
+      </div>
+
+      {/* Score number */}
+      <div className="text-white font-black drop-shadow-lg" style={{ fontSize:"2.4rem", lineHeight:1 }}>{score}</div>
+
+      {/* AI message */}
+      {(loadingMsg || msg) && (
+        <div style={{
+          background:"rgba(255,255,255,0.9)", borderRadius:"12px",
+          padding:"6px 10px", fontSize:"0.78rem", color:"#3a1a00",
+          fontWeight:700, textAlign:"center", width:"100%",
+          animation:"fadeInUp 0.4s ease",
+        }}>
+          {loadingMsg ? "✨ جاري التشجيع..." : msg}
+        </div>
+      )}
+
+      {/* Buttons */}
+      <div className="flex gap-2 w-full justify-center">
+        <button
+          onClick={handleAdd}
+          style={{
+            background:"linear-gradient(180deg,#5dde5d,#27ae60)",
+            border:"none", borderRadius:"50px", padding:"7px 14px",
+            color:"white", fontFamily:"Tajawal,sans-serif", fontWeight:700,
+            fontSize:"1rem", cursor:"pointer", boxShadow:"0 4px 0 #1a7a40",
+            transition:"all 0.1s", letterSpacing:"0.5px",
+          }}
+          onMouseDown={e => e.currentTarget.style.transform="translateY(3px)"}
+          onMouseUp={e => e.currentTarget.style.transform="translateY(0)"}
+        >🌹 +١</button>
+
+        <button
+          onClick={handleWrong}
+          style={{
+            background:"linear-gradient(180deg,#ff6b6b,#e74c3c)",
+            border:"none", borderRadius:"50px", padding:"7px 14px",
+            color:"white", fontFamily:"Tajawal,sans-serif", fontWeight:700,
+            fontSize:"1rem", cursor:"pointer", boxShadow:"0 4px 0 #922b21",
+            transition:"all 0.1s",
+          }}
+          onMouseDown={e => e.currentTarget.style.transform="translateY(3px)"}
+          onMouseUp={e => e.currentTarget.style.transform="translateY(0)"}
+        >✗</button>
+
+        <button
+          onClick={() => { sfx.reset(); onReset(); }}
+          style={{
+            background:"linear-gradient(180deg,#f5deb3,#d4a76a)",
+            border:"none", borderRadius:"50px", padding:"7px 10px",
+            color:"#5a3515", fontFamily:"Tajawal,sans-serif", fontWeight:700,
+            fontSize:"0.9rem", cursor:"pointer", boxShadow:"0 4px 0 #8B5E3C",
+            transition:"all 0.1s",
+          }}
+          onMouseDown={e => e.currentTarget.style.transform="translateY(3px)"}
+          onMouseUp={e => e.currentTarget.style.transform="translateY(0)"}
+        >↺</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Main App ───────────────────────────────────────────────────────────
+export default function FarmPoints() {
+  const [scores, setScores] = useState(() => {
+    try {
+      const s = localStorage.getItem("farmScores2");
+      return s ? JSON.parse(s) : Object.fromEntries(GROUPS.map(g => [g.id, 0]));
+    } catch { return Object.fromEntries(GROUPS.map(g => [g.id, 0])); }
+  });
+  const [popItems, setPopItems] = useState([]);
+  const [confettiTrigger, setConfettiTrigger] = useState(0);
+  const [aiChat, setAiChat] = useState([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const chatEndRef = useRef();
+  const popIdRef = useRef(0);
+
+  // Persist
+  useEffect(() => {
+    try { localStorage.setItem("farmScores2", JSON.stringify(scores)); } catch {}
+  }, [scores]);
+
+  // Scroll chat
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [aiChat]);
+
+  const spawnPop = (rect, type, emoji) => {
+    if (!rect) return;
+    const id = ++popIdRef.current;
+    const item = { id, x: rect.left + rect.width / 2 - 15, y: rect.top + 20, type, emoji };
+    setPopItems(p => [...p, item]);
+    setTimeout(() => setPopItems(p => p.filter(x => x.id !== id)), 1300);
+  };
+
+  const handleAdd = (groupId, rect) => {
+    sfx.correct();
+    const g = GROUPS.find(g => g.id === groupId);
+    spawnPop(rect, "flower", g.flower);
+    setScores(prev => {
+      const next = { ...prev, [groupId]: prev[groupId] + 1 };
+      if (next[groupId] % 5 === 0) {
+        sfx.fanfare();
+        setTimeout(() => setConfettiTrigger(t => t + 1), 100);
+      }
+      return next;
+    });
+  };
+
+  const handleWrong = (groupId, rect) => {
+    sfx.wrong();
+    const g = GROUPS.find(g => g.id === groupId);
+    spawnPop(rect, "x", g.flower);
+    setScores(prev => ({
+      ...prev,
+      [groupId]: Math.max(0, prev[groupId] - 1),
+    }));
+  };
+
+  const handleReset = (groupId) => {
+    setScores(prev => ({ ...prev, [groupId]: 0 }));
+  };
+
+  const handleResetAll = () => {
+    if (!confirm("هل تريد إعادة تعيين جميع النقاط؟")) return;
+    sfx.reset();
+    setScores(Object.fromEntries(GROUPS.map(g => [g.id, 0])));
+  };
+
+  // AI Chat
+  const sendChat = async () => {
+    if (!chatInput.trim() || chatLoading) return;
+    const userMsg = chatInput.trim();
+    setChatInput("");
+    setChatLoading(true);
+    const newHistory = [...aiChat, { role: "user", content: userMsg }];
+    setAiChat(newHistory);
+    try {
+      const scoresText = GROUPS.map(g => `${g.name}: ${scores[g.id]} نقطة`).join("، ");
+      const systemPrompt = `أنت مساعد مرح ومشجع في نظام نقاط لمجموعات طلاب في مزرعة ورد. النقاط الحالية: ${scoresText}. أجب بالعربية بشكل مختصر ومرح مع إيموجي زهور. لا تتجاوز 3 جمل.`;
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 150,
+          system: systemPrompt,
+          messages: newHistory,
+        }),
+      });
+      const data = await res.json();
+      const reply = data.content?.[0]?.text || "عذراً، حدث خطأ 🌸";
+      setAiChat(h => [...h, { role: "assistant", content: reply }]);
+    } catch {
+      setAiChat(h => [...h, { role: "assistant", content: "عذراً، لم أتمكن من الاتصال 🌷" }]);
+    }
+    setChatLoading(false);
+  };
+
+  const sorted = [...GROUPS].sort((a, b) => scores[b.id] - scores[a.id]);
+
+  return (
+    <>
+      {/* Global styles */}
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;900&display=swap');
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Tajawal', sans-serif; direction: rtl; }
+        @keyframes confettiFall {
+          0%   { transform: translateY(0) rotate(0deg); opacity:1; }
+          100% { transform: translateY(110vh) rotate(720deg); opacity:0; }
+        }
+        @keyframes flowerPop {
+          0%   { transform: scale(0) rotate(-180deg); opacity:0; }
+          100% { transform: scale(1) rotate(0deg);   opacity:1; }
+        }
+        @keyframes floatUp {
+          0%   { transform: translateY(0) scale(0.7); opacity:1; }
+          100% { transform: translateY(-110px) scale(1.6); opacity:0; }
+        }
+        @keyframes floatDown {
+          0%   { transform: translateY(0) scale(1) rotate(0deg); opacity:1; }
+          100% { transform: translateY(90px) scale(0.3) rotate(-180deg); opacity:0; }
+        }
+        @keyframes shake {
+          0%,100%{ transform:translateX(0); }
+          20%    { transform:translateX(-8px); }
+          40%    { transform:translateX(8px); }
+          60%    { transform:translateX(-5px); }
+          80%    { transform:translateX(5px); }
+        }
+        @keyframes glowPulse {
+          0%,100%{ opacity:0.6; }
+          50%    { opacity:1; }
+        }
+        @keyframes fadeInUp {
+          from{ opacity:0; transform:translateY(8px); }
+          to  { opacity:1; transform:translateY(0); }
+        }
+        @keyframes sunSpin {
+          from{ transform: rotate(0deg); }
+          to  { transform: rotate(360deg); }
+        }
+        @keyframes cloudDrift {
+          from{ transform: translateX(-250px); }
+          to  { transform: translateX(110vw); }
+        }
+        @keyframes birdFly {
+          from{ left:-5%; }
+          to  { left:110%; }
+        }
+        @keyframes sway {
+          0%,100%{ transform: rotate(-6deg); }
+          50%    { transform: rotate(6deg); }
+        }
+        @keyframes bobUp {
+          0%,100%{ transform: translateY(0) rotate(-5deg); }
+          50%    { transform: translateY(-7px) rotate(5deg); }
+        }
+        @keyframes slideUp {
+          from{ transform:translateY(30px); opacity:0; }
+          to  { transform:translateY(0); opacity:1; }
+        }
+        .chat-bubble-user {
+          background: linear-gradient(135deg,#4a8c2a,#2d5a1b);
+          color:white; border-radius:18px 18px 4px 18px;
+          padding:8px 14px; font-size:0.88rem; max-width:80%;
+          align-self:flex-end; margin-right:auto;
+          box-shadow:0 2px 8px rgba(0,0,0,0.2);
+        }
+        .chat-bubble-ai {
+          background:linear-gradient(135deg,#fff8e7,#f5deb3);
+          color:#3a1a00; border-radius:18px 18px 18px 4px;
+          padding:8px 14px; font-size:0.88rem; max-width:80%;
+          align-self:flex-start; margin-left:auto;
+          box-shadow:0 2px 8px rgba(0,0,0,0.15);
+          border:1px solid #d4a76a;
+        }
+      `}</style>
+
+      {/* Background */}
+      <div style={{
+        minHeight:"100vh", fontFamily:"Tajawal,sans-serif", direction:"rtl",
+        background:"linear-gradient(180deg,#5ba3d9 0%,#87CEEB 25%,#b8e4f9 28%,#4a8c2a 28%,#2d5a1b 100%)",
+        position:"relative", overflow:"hidden",
+      }}>
+        {/* Sky decorations */}
+        <div style={{ position:"fixed", top:0, left:0, right:0, height:"28vh", overflow:"hidden", zIndex:0, pointerEvents:"none" }}>
+          {/* Sun */}
+          <div style={{
+            position:"absolute", top:12, left:30, width:65, height:65,
+            background:"radial-gradient(circle,#FFE066 40%,#FFD700 70%,transparent 100%)",
+            borderRadius:"50%", boxShadow:"0 0 35px 18px rgba(255,215,0,0.45)",
+          }}>
+            <div style={{
+              position:"absolute", inset:"-18px",
+              background:"transparent",
+              backgroundImage:"repeating-conic-gradient(rgba(255,215,0,0.3) 0deg 10deg, transparent 10deg 20deg)",
+              borderRadius:"50%", animation:"sunSpin 12s linear infinite",
+            }} />
+          </div>
+          {/* Clouds */}
+          {[
+            { w:110,h:38,top:18,dur:28,delay:0,op:0.88 },
+            { w:140,h:44,top:52,dur:38,delay:-14,op:0.7 },
+            { w:85,h:30,top:38,dur:22,delay:-8,op:0.65 },
+          ].map((c,i) => (
+            <div key={i} style={{
+              position:"absolute", top:c.top, width:c.w, height:c.h,
+              background:"white", borderRadius:"50px", opacity:c.op,
+              animation:`cloudDrift ${c.dur}s ${c.delay}s linear infinite`,
+            }}>
+              <div style={{ position:"absolute",top:`-${c.h*0.7}px`,left:c.w*0.15,width:c.w*0.45,height:c.h*1.4,background:"white",borderRadius:"50%" }} />
+              <div style={{ position:"absolute",top:`-${c.h*0.5}px`,left:c.w*0.45,width:c.w*0.3,height:c.h*1.2,background:"white",borderRadius:"50%" }} />
+            </div>
+          ))}
+          {/* Birds */}
+          <div style={{ position:"absolute",top:"12%",fontSize:"1.2rem",animation:"birdFly 20s 0s linear infinite" }}>🕊️</div>
+          <div style={{ position:"absolute",top:"20%",fontSize:"1rem",animation:"birdFly 26s -10s linear infinite" }}>🐦</div>
+        </div>
+
+        {/* Grass line */}
+        <div style={{
+          position:"fixed", bottom:"43vh", left:0, right:0, height:36,
+          display:"flex", alignItems:"flex-end", gap:"3px", padding:"0 4px",
+          zIndex:2, overflow:"hidden", pointerEvents:"none",
+        }}>
+          {Array.from({length:130}).map((_,i) => (
+            <div key={i} style={{
+              width:5, height:18+Math.random()*20,
+              background:`linear-gradient(180deg,${["#8fd14f","#9de44f","#7bc043"][i%3]},#4a8c2a)`,
+              borderRadius:"3px 3px 0 0", flexShrink:0,
+              transformOrigin:"bottom center",
+              animation:`sway ${1.4+Math.random()*1.2}s ${Math.random()*2}s ease-in-out infinite`,
+            }} />
+          ))}
+        </div>
+
+        {/* Fence */}
+        <div style={{ position:"fixed", bottom:"43vh", left:0, right:0, height:55, zIndex:3, overflow:"hidden", pointerEvents:"none" }}>
+          <div style={{ position:"absolute", bottom:8, left:0, right:0, height:8, background:"linear-gradient(180deg,#c4895a,#8B5E3C)", borderRadius:4 }} />
+          <div style={{ position:"absolute", bottom:22, left:0, right:0, height:7, background:"linear-gradient(180deg,#c4895a,#8B5E3C)", borderRadius:4 }} />
+          {Array.from({length:80}).map((_,i) => (
+            <div key={i} style={{
+              position:"absolute", bottom:0, left:`${i*1.4}%`,
+              width:9, height:42+Math.random()*10,
+              background:"linear-gradient(90deg,#c4895a,#8B5E3C)",
+              borderRadius:"3px 3px 0 0",
+            }} />
+          ))}
+        </div>
+
+        {/* Ground decorative flowers */}
+        {[
+          {b:"46vh",l:"5px",em:"🌷",d:"0s"},{b:"48vh",l:"55px",em:"🌼",d:"0.8s"},
+          {b:"47vh",r:"5px",em:"🌹",d:"1.5s"},{b:"49vh",r:"60px",em:"🌸",d:"0.4s"},
+          {b:"46vh",l:"120px",em:"🌻",d:"1.1s"},{b:"46vh",r:"120px",em:"💐",d:"0.6s"},
+        ].map((f,i) => (
+          <div key={i} style={{
+            position:"fixed", bottom:f.b, left:f.l, right:f.r,
+            fontSize:"1.8rem", zIndex:4, pointerEvents:"none",
+            animation:`bobUp 2.5s ${f.d} ease-in-out infinite`,
+          }}>{f.em}</div>
+        ))}
+
+        {/* ── Scrollable Content ── */}
+        <div style={{ position:"relative", zIndex:10, padding:"15px 12px 100px", maxWidth:900, margin:"0 auto" }}>
+
+          {/* Title */}
+          <div style={{
+            background:"linear-gradient(135deg,#8B5E3C,#5a3515)",
+            border:"5px solid #A0522D", borderRadius:"22px",
+            padding:"16px 30px", textAlign:"center", marginBottom:20,
+            boxShadow:"0 8px 28px rgba(0,0,0,0.4), inset 0 2px 0 rgba(255,255,255,0.12)",
+            position:"relative", animation:"slideUp 0.6s ease",
+          }}>
+            <span style={{ position:"absolute",top:-12,left:12,fontSize:"2rem" }}>🌻</span>
+            <span style={{ position:"absolute",top:-12,right:12,fontSize:"2rem" }}>🌻</span>
+            <h1 style={{ fontSize:"1.9rem", fontWeight:900, color:"#FFD700", textShadow:"2px 3px 0 #3a1a00, 0 0 20px rgba(255,215,0,0.5)" }}>
+              🌸 نظام نقاط المزرعة 🌸
+            </h1>
+            <p style={{ color:"#f5deb3", fontSize:"0.88rem", marginTop:4 }}>
+              🌹 كل وردة = نقطة &nbsp;|&nbsp; ✗ إجابة خاطئة &nbsp;|&nbsp; 🤖 اسأل المساعد
+            </p>
+          </div>
+
+          {/* Groups */}
+          <div style={{
+            display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:14, marginBottom:20
+          }}>
+            {GROUPS.map(g => (
+              <GroupCard
+                key={g.id} group={g} score={scores[g.id]}
+                onAdd={(rect) => handleAdd(g.id, rect)}
+                onWrong={(rect) => handleWrong(g.id, rect)}
+                onReset={() => handleReset(g.id)}
+              />
+            ))}
+          </div>
+
+          {/* Leaderboard */}
+          <div style={{
+            background:"linear-gradient(135deg,#3d2a1a,#5a3515)",
+            border:"5px solid #8B5E3C", borderRadius:"20px",
+            padding:"15px 18px", boxShadow:"0 8px 28px rgba(0,0,0,0.4)",
+            marginBottom:16,
+          }}>
+            <h2 style={{ color:"#FFD700", textAlign:"center", fontSize:"1.2rem", marginBottom:12, textShadow:"1px 2px 0 #8B5E3C" }}>
+              🏆 لوحة الترتيب 🏆
+            </h2>
+            <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+              {sorted.map((g, i) => (
+                <div key={g.id} style={{
+                  display:"flex", alignItems:"center", gap:10,
+                  background:"rgba(255,255,255,0.1)", borderRadius:"12px",
+                  padding:"8px 14px", border:"1px solid rgba(255,255,255,0.15)",
+                  transition:"all 0.4s ease",
+                }}>
+                  <span style={{ fontSize:"1.4rem", minWidth:35, textAlign:"center" }}>{MEDALS[i]}</span>
+                  <span style={{ color:"white", fontWeight:700, flex:1 }}>{g.flower} {g.name}</span>
+                  <span style={{ color:"#FFD700", fontSize:"0.95rem" }}>
+                    {"🌸".repeat(Math.min(scores[g.id], 8))}{scores[g.id] > 8 ? "..." : ""}
+                  </span>
+                  <span style={{ color:"#7fff7f", fontWeight:900, fontSize:"1.2rem", minWidth:36, textAlign:"left" }}>
+                    {scores[g.id]}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <button
+              onClick={handleResetAll}
+              style={{
+                display:"block", width:"100%", marginTop:14,
+                padding:"10px", background:"linear-gradient(180deg,#c4895a,#8B5E3C)",
+                color:"white", border:"3px solid #6b4423", borderRadius:"50px",
+                fontFamily:"Tajawal,sans-serif", fontWeight:700, fontSize:"1rem",
+                cursor:"pointer", boxShadow:"0 4px 0 rgba(0,0,0,0.3)",
+              }}
+            >🔄 إعادة تعيين الكل</button>
+          </div>
+
+          {/* AI Chat Toggle */}
+          <button
+            onClick={() => setShowChat(v => !v)}
+            style={{
+              display:"flex", alignItems:"center", gap:8, margin:"0 auto",
+              background:"linear-gradient(135deg,#4a8c2a,#2d5a1b)",
+              color:"white", border:"3px solid #1a5210", borderRadius:"50px",
+              padding:"10px 24px", fontFamily:"Tajawal,sans-serif",
+              fontWeight:700, fontSize:"1rem", cursor:"pointer",
+              boxShadow:"0 4px 12px rgba(0,0,0,0.3)",
+            }}
+          >
+            🤖 {showChat ? "إخفاء المساعد الذكي" : "المساعد الذكي 🌿"}
+          </button>
+
+          {/* AI Chat Panel */}
+          {showChat && (
+            <div style={{
+              marginTop:14, background:"rgba(255,255,255,0.95)",
+              border:"4px solid #4a8c2a", borderRadius:"20px",
+              overflow:"hidden", boxShadow:"0 8px 25px rgba(0,0,0,0.3)",
+              animation:"slideUp 0.4s ease",
+            }}>
+              <div style={{
+                background:"linear-gradient(135deg,#4a8c2a,#2d5a1b)",
+                padding:"12px 16px", color:"white", fontWeight:700,
+                display:"flex", alignItems:"center", gap:8,
+              }}>
+                <span style={{ fontSize:"1.4rem" }}>🌿</span>
+                <span>المساعد الذكي للمزرعة</span>
+                <span style={{ fontSize:"0.8rem", opacity:0.8, marginRight:"auto" }}>اسألني عن النقاط أو اطلب تشجيعاً!</span>
+              </div>
+              <div style={{
+                height:200, overflowY:"auto", padding:"12px",
+                display:"flex", flexDirection:"column", gap:8,
+                background:"#fafff5",
+              }}>
+                {aiChat.length === 0 && (
+                  <div style={{ textAlign:"center", color:"#4a8c2a", fontSize:"0.9rem", margin:"auto" }}>
+                    🌸 مرحباً! اسألني عن نقاط المجموعات أو اطلب تشجيعاً لأي مجموعة!
+                  </div>
+                )}
+                {aiChat.map((m, i) => (
+                  <div key={i} className={m.role === "user" ? "chat-bubble-user" : "chat-bubble-ai"}>
+                    {m.content}
+                  </div>
+                ))}
+                {chatLoading && (
+                  <div className="chat-bubble-ai" style={{ opacity:0.7 }}>
+                    ✨ أفكر...
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+              <div style={{
+                display:"flex", gap:8, padding:"10px 12px",
+                borderTop:"2px solid #e8f5e9", background:"white",
+              }}>
+                <input
+                  value={chatInput}
+                  onChange={e => setChatInput(e.target.value)}
+                  onKeyDown={e => e.key === "Enter" && sendChat()}
+                  placeholder="اكتب سؤالك هنا... 🌱"
+                  style={{
+                    flex:1, border:"2px solid #4a8c2a", borderRadius:"50px",
+                    padding:"8px 14px", fontFamily:"Tajawal,sans-serif",
+                    fontSize:"0.9rem", outline:"none", direction:"rtl",
+                  }}
+                />
+                <button
+                  onClick={sendChat}
+                  disabled={chatLoading || !chatInput.trim()}
+                  style={{
+                    background: chatLoading ? "#aaa" : "linear-gradient(135deg,#4a8c2a,#2d5a1b)",
+                    color:"white", border:"none", borderRadius:"50px",
+                    padding:"8px 18px", fontFamily:"Tajawal,sans-serif",
+                    fontWeight:700, fontSize:"0.95rem", cursor: chatLoading ? "not-allowed" : "pointer",
+                  }}
+                >إرسال 🌿</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Overlays */}
+      <Confetti trigger={confettiTrigger} />
+      <FloatPop items={popItems} groups={GROUPS} />
+    </>
+  );
+}
